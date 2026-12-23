@@ -26,7 +26,7 @@ git status --short
 
 GitHub language inventory includes Python. Inspect `requirements.txt` for versions and build requirements. Do not commit recovered settings or data. Use a separate encrypted store for irreplaceable inputs. No external backup ID or validated restore was established.
 
-The requirements file is empty. The install line follows the project README. train_model.py reads data/train.csv while the tracked file is train.csv. Stage a copy only in a new checkout. Restore trusted model.pkl and vectorizer.pkl together or train in a disposable directory. The root view references a template absent from this snapshot. Keep debug mode bound to loopback.
+The requirements file is empty. The install line follows the project README. train_model.py reads data/train.csv while the tracked file is train.csv. The training import expects app.preprocess, but the source contains a top-level preprocess.py next to app.py. The commands below stage only the training files in a new temporary directory so the web module cannot shadow the training package. Check that Python resolves the import there. Retain the original files unchanged. This layout is source-derived and has not been trained in this audit. Restore trusted model.pkl and vectorizer.pkl together or train in a disposable directory. The root view references a template absent from this snapshot. Keep debug mode bound to loopback.
 
 ## Rebuild the environment
 
@@ -43,9 +43,24 @@ python -m pip install flask scikit-learn pandas joblib
 Run checks first.
 
 ```powershell
-if (!(Test-Path data)) { New-Item -ItemType Directory data | Out-Null }
-if (!(Test-Path data/train.csv)) { Copy-Item train.csv data/train.csv }
-if (!(Test-Path model.pkl) -and !(Test-Path vectorizer.pkl)) { python train_model.py }
+if ((Test-Path model.pkl) -xor (Test-Path vectorizer.pkl)) { throw "Restore a matching pair first" }
+if (!(Test-Path model.pkl)) {
+    $run = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Path $run | Out-Null
+    New-Item -ItemType Directory -Path "$run/app","$run/data" | Out-Null
+    Copy-Item preprocess.py "$run/app/preprocess.py"
+    Copy-Item train.csv "$run/data/train.csv"
+    Copy-Item train_model.py $run
+    Push-Location $run
+    try {
+        python train_model.py
+        if ($LASTEXITCODE) { throw "Training failed. Preserve the temporary directory for review." }
+    } finally { Pop-Location }
+    foreach ($f in "model.pkl","vectorizer.pkl") {
+        [IO.File]::Copy((Join-Path $run $f),(Join-Path $PWD $f),$false)
+    }
+}
+if (!(Test-Path results)) { New-Item -ItemType Directory results | Out-Null }
 Get-Item model.pkl,vectorizer.pkl
 ```
 
